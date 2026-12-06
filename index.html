@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Portal Vital · teste</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef1f3,#16191c);--card:light-dark(#fff,#1f2327);--line:light-dark(#d5dbe0,#33393f);--ink:light-dark(#121518,#eef1f3);--mute:light-dark(#5b646c,#9aa4ad);--red:#e8251a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:18px max(5vw,16px);display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between}
+h1{font-size:24px;margin:0}h2{font-size:19px;margin:0 0 12px}
+.tag{display:inline-block;background:var(--red);color:#fff;font-size:13px;font-weight:600;padding:3px 10px;border-radius:4px;margin-bottom:6px}
+main{max-width:1100px;margin:0 auto;padding:24px max(5vw,16px);display:grid;gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 6px}
+input{width:100%;max-width:360px;min-height:44px;padding:8px 12px;font-size:16px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+button{min-height:44px;padding:10px 18px;font-size:16px;font-weight:600;border-radius:6px;border:1px solid var(--ink);cursor:pointer;background:var(--ink);color:var(--bg);margin-top:16px}
+button.sec{background:transparent;color:var(--ink);border-color:var(--line);margin:0}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;color:var(--mute);padding:8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.scroll{overflow-x:auto}.mute{color:var(--mute);font-size:14px}.err{color:var(--red)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <div><span class="tag">Ambiente de teste · dados fictícios</span><h1>Portal Vital — consulta</h1></div>
+  <div id="usuario" hidden><span class="mute" id="quem"></span> <button class="sec" id="sair" type="button">Sair</button></div>
+</header>
+<main>
+  <section class="card" id="login" hidden>
+    <h2>Entrar</h2>
+    <p class="mute">Use o seu usuário da Vital. Você verá apenas o que o seu perfil permite.</p>
+    <form id="f" novalidate>
+      <label for="email">E-mail</label><input id="email" type="email" autocomplete="username">
+      <label for="senha">Senha</label><input id="senha" type="password" autocomplete="current-password">
+      <div><button type="submit" id="entrar">Entrar</button></div>
+    </form>
+    <p class="err" id="lmsg" role="status"></p>
+  </section>
+
+  <section class="card" id="condos" hidden>
+    <h2>Condomínios</h2>
+    <div class="scroll"><table><thead><tr><th>Código</th><th>Nome</th><th>Cidade/UF</th><th>Síndico</th></tr></thead><tbody id="tc"></tbody></table></div>
+  </section>
+  <section class="card" id="manut" hidden>
+    <h2>Manutenções</h2>
+    <div class="scroll"><table><thead><tr><th>Vencimento</th><th>Condomínio</th><th>Item</th><th>Tipo</th><th>Status</th></tr></thead><tbody id="tm"></tbody></table></div>
+    <p class="mute" id="atual"></p>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
+<script>
+{
+// Portal de CONSULTA (base do futuro portal das funcionárias, sem depender do Claude).
+// Só lê. Chave publicável: não dá acesso a dados; o RLS decide pelo login de cada pessoa.
+const sb = supabase.createClient('https://yioxmogzyoeqhynvopbh.supabase.co', 'sb_publishable_CCGTlnCE-Wu7FkPz8SJpuA_bcVzeWPp');
+const $ = id => document.getElementById(id);
+const td = v => { const c = document.createElement('td'); c.textContent = v == null || v === '' ? '—' : String(v); return c; };
+const linha = cols => { const tr = document.createElement('tr'); cols.forEach(v => tr.appendChild(td(v))); return tr; };
+const data = d => d ? d.split('-').reverse().join('/') : '—';
+const ST = { pendente: 'Pendente', agendada: 'Agendada', concluida: 'Concluída' };
+
+async function mostrar() {
+  const { data: { session } } = await sb.auth.getSession();
+  const logado = !!session;
+  $('login').hidden = logado; $('usuario').hidden = !logado; $('condos').hidden = $('manut').hidden = !logado;
+  if (!logado) return;
+  const { data: p } = await sb.from('perfis').select('papel,ativo').maybeSingle();
+  $('quem').textContent = session.user.email + (p ? ' · ' + (p.papel === 'administrador' ? 'Administrador' : 'Consulta') : ' · sem perfil');
+  const [c, m] = await Promise.all([
+    sb.from('condominios').select('codigo,nome,cidade,uf,sindico').is('excluido_em', null).order('codigo'),
+    sb.from('manutencoes').select('item,tipo,status,vencimento,condominios(codigo,nome)').is('excluido_em', null).order('vencimento', { nullsFirst: false }),
+  ]);
+  const tc = $('tc'), tm = $('tm'); tc.replaceChildren(); tm.replaceChildren();
+  if (c.error || m.error) { tc.appendChild(linha(['Erro ao ler os dados.', '', '', ''])); return; }
+  (c.data || []).forEach(x => tc.appendChild(linha([x.codigo, x.nome, [x.cidade, x.uf].filter(Boolean).join('/'), x.sindico])));
+  (m.data || []).forEach(x => tm.appendChild(linha([data(x.vencimento), (x.condominios || {}).codigo + ' · ' + (x.condominios || {}).nome, x.item, x.tipo, ST[x.status] || x.status])));
+  if (!c.data.length) tc.appendChild(linha(['Nenhum condomínio visível para o seu perfil.', '', '', '']));
+  $('atual').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
+}
+$('f').addEventListener('submit', async ev => {
+  ev.preventDefault(); $('lmsg').textContent = ''; $('entrar').disabled = true;
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('senha').value });
+  $('senha').value = ''; $('entrar').disabled = false;
+  if (error) { $('lmsg').textContent = 'E-mail ou senha incorretos.'; return; }
+  mostrar();
+});
+$('sair').addEventListener('click', async () => { await sb.auth.signOut(); mostrar(); });
+mostrar();
+}
+</script>
+</body>
+</html>

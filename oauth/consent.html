@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Autorizar acesso · Vital (teste)</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef1f3,#16191c);--card:light-dark(#fff,#1f2327);--line:light-dark(#d5dbe0,#33393f);--ink:light-dark(#121518,#eef1f3);--mute:light-dark(#5b646c,#9aa4ad);--red:#e8251a;--ok:light-dark(#1d7a4a,#5fd39a)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
+.card{width:min(440px,100%);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px}
+.tag{display:inline-block;background:var(--red);color:#fff;font-size:13px;font-weight:600;padding:3px 10px;border-radius:4px}
+h1{font-size:24px;line-height:1.2;margin:12px 0 6px}
+p{margin:0 0 14px}.mute{color:var(--mute);font-size:14px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 6px}
+input{width:100%;min-height:44px;padding:8px 12px;font-size:16px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+button{min-height:44px;padding:10px 18px;font-size:16px;font-weight:600;border-radius:6px;border:1px solid var(--line);cursor:pointer;background:transparent;color:var(--ink)}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.box{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:12px 0;font-size:15px}
+.msg{min-height:1.5em;font-size:14px;margin-top:12px}.msg.err{color:var(--red)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="card">
+  <span class="tag">Ambiente de teste · dados fictícios</span>
+  <h1 id="tit">Autorizar acesso às Centrais</h1>
+  <p class="mute" id="sub">Carregando…</p>
+
+  <form id="login" hidden novalidate>
+    <label for="email">E-mail</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="senha">Senha</label>
+    <input id="senha" type="password" autocomplete="current-password" required>
+    <div class="row"><button class="pri" type="submit" id="entrar">Entrar</button></div>
+  </form>
+
+  <section id="consent" hidden>
+    <div class="box"><b id="cliente"></b> quer acessar os dados da Vital <b>em seu nome</b>, com o seu perfil de acesso.</div>
+    <p class="mute">Conectado como <b id="quem"></b>. Permissões solicitadas: <span id="escopos"></span>.</p>
+    <p class="mute">O acesso respeita o seu perfil (administrador ou consulta) e cada alteração fica registrada no histórico.</p>
+    <div class="row">
+      <button class="pri" id="aprovar" type="button">Autorizar</button>
+      <button id="negar" type="button">Negar</button>
+      <button id="sair" type="button">Trocar de usuário</button>
+    </div>
+  </section>
+  <p class="msg" id="msg" role="status"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
+<script>
+{
+// Chave PUBLICÁVEL: feita para ficar no navegador. Ela não dá acesso a dados;
+// o que cada pessoa vê é decidido pelo login dela e pelo RLS do banco.
+const URL_PROJETO = 'https://yioxmogzyoeqhynvopbh.supabase.co';
+const CHAVE_PUBLICAVEL = 'sb_publishable_CCGTlnCE-Wu7FkPz8SJpuA_bcVzeWPp';
+const sb = supabase.createClient(URL_PROJETO, CHAVE_PUBLICAVEL, { auth: { persistSession: true, detectSessionInUrl: false } });
+const $ = id => document.getElementById(id);
+const authId = new URLSearchParams(location.search).get('authorization_id');
+const msg = (t, erro) => { $('msg').textContent = t || ''; $('msg').className = 'msg' + (erro ? ' err' : ''); };
+const seguro = u => { try { const x = new URL(u); return x.protocol === 'https:' || x.hostname === 'localhost' || x.hostname === '127.0.0.1'; } catch { return false; } };
+
+async function fluxo() {
+  if (!authId || !/^[A-Za-z0-9_-]{8,128}$/.test(authId)) {
+    $('sub').textContent = 'Esta página só é usada durante a conexão de um aplicativo (como o Claude). Abra-a a partir do pedido de conexão.';
+    return;
+  }
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    $('sub').textContent = 'Entre com seu usuário da Vital para continuar.';
+    $('login').hidden = false; $('consent').hidden = true; $('email').focus();
+    return;
+  }
+  $('login').hidden = true;
+  $('sub').textContent = 'Confira o pedido abaixo.';
+  const { data, error } = await sb.auth.oauth.getAuthorizationDetails(authId);
+  if (error) { msg('Não foi possível ler o pedido de autorização (' + (error.code || error.message) + '). Tente conectar de novo.', true); return; }
+  if (data && data.redirect_url && !data.authorization_id) {
+    if (seguro(data.redirect_url)) { msg('Acesso já autorizado. Redirecionando…'); location.assign(data.redirect_url); }
+    else msg('Endereço de retorno inválido.', true);
+    return;
+  }
+  $('cliente').textContent = (data.client && data.client.name) || 'Um aplicativo';
+  $('quem').textContent = (data.user && data.user.email) || session.user.email || '';
+  $('escopos').textContent = (data.scope || '').split(/\s+/).filter(Boolean).join(', ') || 'básicas';
+  $('consent').hidden = false;
+}
+
+async function decidir(aprovar) {
+  $('aprovar').disabled = $('negar').disabled = true;
+  msg(aprovar ? 'Autorizando…' : 'Negando…');
+  const fn = aprovar ? sb.auth.oauth.approveAuthorization : sb.auth.oauth.denyAuthorization;
+  const { data, error } = await fn.call(sb.auth.oauth, authId, { skipBrowserRedirect: true });
+  if (error || !data || !seguro(data.redirect_url)) {
+    msg('Não foi possível concluir (' + ((error && (error.code || error.message)) || 'retorno inválido') + ').', true);
+    $('aprovar').disabled = $('negar').disabled = false; return;
+  }
+  location.assign(data.redirect_url);
+}
+
+$('login').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const email = $('email').value.trim(), password = $('senha').value;
+  if (!email || !password) { msg('Informe e-mail e senha.', true); return; }
+  $('entrar').disabled = true; msg('Entrando…');
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  $('senha').value = ''; $('entrar').disabled = false;
+  if (error) { msg('E-mail ou senha incorretos.', true); return; }
+  msg(''); fluxo();
+});
+$('aprovar').addEventListener('click', () => decidir(true));
+$('negar').addEventListener('click', () => decidir(false));
+$('sair').addEventListener('click', async () => { await sb.auth.signOut(); msg('Sessão encerrada.'); fluxo(); });
+fluxo().catch(e => msg('Erro inesperado: ' + (e && e.message), true));
+}
+</script>
+</body>
+</html>
